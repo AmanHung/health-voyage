@@ -55,6 +55,7 @@ export function environment(options = {}) {
     };
   }
   const spreadsheet = {
+    flush() {},
     create() {
       const id = randomUUID(),
         sheets = new Map();

@@ -8,6 +8,8 @@ import {JourneyProvider,ShellJourney,RecordCalendar} from './journey-features';
 import {DietGuide} from './food-guide';
 import {Avatar,AvatarPicker,prepareAvatar} from './avatar';
 import {AdminAccounts} from './admin-accounts';
+import {AdminSteps} from './admin-steps';
+import {AdminInvites} from './admin-invites';
 import {StepLeaderboard,type StepRow} from './step-leaderboard';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Compass,Footprints,Utensils,Pill,Home,Settings,CalendarDays,Shield,LogOut,Camera,Check,Trophy,ArrowLeft} from 'lucide-react';
@@ -148,13 +150,13 @@ function RecordForm({auth,kind,today,initialDate,record,onSaved}:{auth:Auth;kind
     </fieldset>{processing&&<p role="status">正在處理圖片…</p>}{ocrText&&<p role="status">{ocrText}</p>}{reading&&<Button type="button" variant="outline" onClick={manualSteps}>不用等待，手動填寫步數</Button>}{error&&<p className="prod-error" role="alert">{error}</p>}<Button type="submit" disabled={!photoReady||busy||processing||(kind==='meal'&&!mealReady)||!mealInterviewComplete(meal)&&kind==='meal'}>{busy?'儲存中…':'儲存紀錄'}<Check/></Button></form>;
 }
 function Admin({auth,email,today,onError,onPhoto}:{auth:Auth;email:string;today:string;onError:(error:string)=>void;onPhoto:(r:RecordItem)=>void}){
-  const [patients,setPatients]=useState<AdminPatient[]>([]),[name,setName]=useState(''),[busy,setBusy]=useState(false),[code,setCode]=useState('');
-  const requestId=useRef(crypto.randomUUID());
+  const [patients,setPatients]=useState<AdminPatient[]>([]);
   const loadEpoch=useRef(0);
   async function load(){const n=++loadEpoch.current;const r=await api<{patients:typeof patients}>(auth,'admin.patients');if(n===loadEpoch.current)setPatients(r.patients);}
   useEffect(()=>{load().catch(e=>onError(message(e)));},[]);
-  async function create(e:FormEvent){e.preventDefault();setBusy(true);onError('');try{const r=await api<{code?:string}>(auth,'admin.createPatient',{name,isTest:false,requestId:requestId.current});setCode(r.code||'已建立，邀請碼只於首次建立時顯示。');requestId.current=crypto.randomUUID();await load();}catch(e){onError(message(e));}finally{setBusy(false);}}
-  return <><section className="surface"><h1>管理後臺</h1><p>登入帳號：{email}</p><a className="prod-link-button" href={`https://liff.line.me/${config.liffId}`} target="_blank" rel="noreferrer"><Home/>開啟個案網站</a><p className="prod-login-note">請使用已綁定個案的 LINE 帳號登入。</p><details className="admin-tools"><summary>新增個案</summary><form className="prod-form" onSubmit={create}><label>姓名<Input placeholder="請輸入個案姓名" value={name} onChange={e=>{setName(e.target.value);requestId.current=crypto.randomUUID();}} required maxLength={40}/></label><Button type="submit" disabled={busy}>建立一次性邀請碼</Button>{code&&<p role="status" className="prod-code">{code}<br/><small>首次顯示的邀請碼有效 3 天，請私下交給個案。</small></p>}</form></details></section>
+
+  return <><section className="surface"><h1>管理後臺</h1><p>登入帳號：{email}</p><a className="prod-link-button" href={`https://liff.line.me/${config.liffId}`} target="_blank" rel="noreferrer"><Home/>開啟個案網站</a><p className="prod-login-note">請使用已綁定個案的 LINE 帳號登入。</p><AdminInvites auth={auth} patients={patients} reload={load}/></section>
+    <AdminSteps auth={auth} today={today}/>
     <details className="surface admin-tools"><summary>管理員帳號設定</summary><AdminAccounts auth={auth} currentEmail={email}/></details>
     <CareAdminDirectory auth={auth} today={today} patients={patients} onPatientChanged={patient=>setPatients(current=>current.map(p=>p.id===patient.id?patient:p))} onReload={load} onPhoto={onPhoto}/>
   </>;

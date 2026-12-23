@@ -12,6 +12,7 @@ const SCHEMAS = {
   Patients: ['個案編號', '建立時間', '姓名', '暱稱', '測試個案', '資料'],
   Records: ['紀錄編號', '個案編號', '日期', '種類', '儲存時間', '資料'],
   Audit: ['時間', '操作者', '操作', '目標', '資料'],
+  StepGifts: ['核發編號','個案編號','核發時間','資料'],
   CareAdvice: ['建議版本編號','個案編號','建立時間','資料'],
   CareReads: ['閱讀編號','個案編號','建立時間','資料'],
   MedicationPlans: ['版本編號','個案編號','生效時間','建立時間','資料'],
@@ -26,7 +27,7 @@ function sheet(name) {
   need(s, '資料表尚未準備完成。'); return s;
 }
 function read(name, patientId) {
-  const s = ['MedicationPlans','CareAdvice','CareReads'].includes(name)?SpreadsheetApp.openById(config('RECORD_SHEET_ID')).getSheetByName(name):sheet(name); if (!s) return [];
+  const s = ['MedicationPlans','CareAdvice','CareReads','StepGifts'].includes(name)?SpreadsheetApp.openById(config('RECORD_SHEET_ID')).getSheetByName(name):sheet(name); if (!s) return [];
   const lastRow=s.getLastRow();if(lastRow<2)return [];
   // This prototype is deliberately bounded; fail instead of silently dropping records.
   need(lastRow <= 25000, '資料量已達試用上限，請管理員安排升級。');
@@ -42,12 +43,12 @@ function columns(name, row) {
   const data = {...row}; delete data._row;
   if (name === 'Patients') return [row.id, row.createdAt, row.name, row.nickname, row.isTest ? '是' : '否', JSON.stringify(data)];
   if (name === 'MedicationPlans') return [row.id,row.patientId,row.effectiveFrom,row.createdAt,JSON.stringify(data)];
-  if (['CareAdvice','CareReads'].includes(name)) return [row.id,row.patientId,row.createdAt,JSON.stringify(data)];
+  if (['CareAdvice','CareReads','StepGifts'].includes(name)) return [row.id,row.patientId,row.createdAt,JSON.stringify(data)];
   if (name === 'Records') return [row.id, row.patientId, row.date, row.kind, row.createdAt, JSON.stringify(data)];
   return [row.createdAt, row.actor, row.action, row.target, JSON.stringify(data)];
 }
 function write(name, row, number) {
-  if(['MedicationPlans','CareAdvice','CareReads'].includes(name)){const book=SpreadsheetApp.openById(config('RECORD_SHEET_ID'));if(!book.getSheetByName(name)){const created=book.insertSheet(name);created.getRange(1,1,1,SCHEMAS[name].length).setValues([SCHEMAS[name]]);created.setFrozenRows(1);}}
+  if(['MedicationPlans','CareAdvice','CareReads','StepGifts'].includes(name)){const book=SpreadsheetApp.openById(config('RECORD_SHEET_ID'));if(!book.getSheetByName(name)){const created=book.insertSheet(name);created.getRange(1,1,1,SCHEMAS[name].length).setValues([SCHEMAS[name]]);created.setFrozenRows(1);}}
   const s = sheet(name), cells = columns(name, row).map(v => /^[=+@\-\t\r]/.test(String(v)) ? "'" + v : v);
   s.getRange(number || s.getLastRow()+1, 1, 1, cells.length).setNumberFormat('@').setValues([cells]);
 }
@@ -71,7 +72,29 @@ function googleRole(email) {
   need(read('Patients').some(p=>p.active&&!p.deletedAt&&p.pharmacists?.includes(email)), '此帳號沒有管理員或藥師權限。');
   return 'pharmacist';
 }
+const sessionKey=email=>'adminSessions:'+hash(email);
+function sessions(key){
+  return JSON.parse(props().getProperty(key)||'[]').filter(s=>s.until>Date.now());
+}
+function openAdminSession(identity,nonce){
+  need(identity.provider==='google'&&!identity.sessionId&&typeof nonce==='string'&&/^[a-f0-9]{64}$/.test(nonce),'請重新登入。');
+  return locked(()=>{
+    need(adminAccounts().emails.includes(identity.email),'管理員權限已移除。');
+    const key=sessionKey(identity.email),until=Date.now()+8*3600000;
+    const token=key.slice('adminSessions:'.length)+hash(nonce+Utilities.getUuid()+Utilities.getUuid());
+    const entry={id:hash(token),until,email:identity.email,subject:identity.subject};
+    props().setProperty(key,JSON.stringify([...sessions(key).slice(-11),entry]));
+    return {token,until};
+  });
+}
 export function authenticate(auth) {
+  if(auth?.provider==='adminSession'){
+    need(typeof auth.token==='string'&&/^[a-f0-9]{128}$/.test(auth.token),'請重新登入。');
+    const id=hash(auth.token);
+    const session=sessions('adminSessions:'+auth.token.slice(0,64)).find(s=>s.id===id);
+    need(session&&adminAccounts().emails.includes(session.email),'管理員登入已失效，請重新登入。');
+    return {provider:'google',role:'admin',email:session.email,subject:session.subject,sessionId:id};
+  }
   need(auth && ['line', 'google'].includes(auth.provider) && typeof auth.token === 'string' && auth.token.length > 50 && auth.token.length < 12000, '請先登入。');
   const clientId = config(auth.provider === 'line' ? 'LINE_CHANNEL_ID' : 'GOOGLE_CLIENT_ID');
   const cache = CacheService.getScriptCache(), key = 'identity:' + hash(auth.provider + ':' + clientId + ':' + auth.token);
@@ -100,7 +123,7 @@ function person(identity) {
   need(p && p.active && !p.deletedAt, '請先綁定邀請碼，或聯絡照護團隊。'); return p;
 }
 function publicPerson(p) { return {id:p.id, nickname:p.nickname, avatar:avatarValue(p.avatar), participating:p.participating, leaderboardEnabled:leaderboardEnabled(p), isTest:p.isTest, active:p.active&&!p.deletedAt,healthRewards:healthState(p),checkinDays:p.checkinDays||[],activityGoals:(p.activityGoals||[]).map(g=>({id:g.id,steps:g.steps,effectiveFrom:g.effectiveFrom}))}; }
-function adminPerson(p) { return {...publicPerson(p),name:p.name,bound:!!p.subject,deletedAt:p.deletedAt||null,leaderboardVersion:p.leaderboardVersion||null,stateVersion:p.stateChanges?.slice(-1)[0]?.id||null}; }
+function adminPerson(p) { return {...publicPerson(p),name:p.name,bound:!!p.subject,inviteVersion:p.inviteVersion||null,deletedAt:p.deletedAt||null,leaderboardVersion:p.leaderboardVersion||null,stateVersion:p.stateChanges?.slice(-1)[0]?.id||null}; }
 function publicRecord(r) { const o = {...r, hasImage: !!r.imageFileId}; if(r.exerciseVersion===2){o.exercisePhotos=(r.exercisePhotos||[]).map(p=>({key:p.key,hasImage:!!p.fileId}));o.hasImage=o.exercisePhotos.some(p=>p.hasImage);} delete o.imageFileId; delete o._row; delete o.adminMutation; return o; }
 
 function saveExercises(value,payload,identity){
@@ -162,7 +185,45 @@ export function validateImage(data) {
 const medication=medicationService({read,write,need,cleanText,locked,hash,audit,publicRecord,latest,person});
 const health=healthService({read,write,need,locked,audit,person,publicPerson,scoreRecords:id=>{const plans=medication.histories(id);return latest(read('Records',id)).map(r=>medication.decorate(r,plans));}});
 const care=careService({read,write,need,locked,audit,person,cleanText,hash,publicRecord});
+function stepReport(payload, today, issuer) {
+  const {month,patientId}=payload, current=today.slice(0,7);
+  need((month==='all'&&!issuer)||(typeof month==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&month<=current),'請選擇有效月份。');
+  const people=read('Patients'), totals=new Map(), months=new Set([current]);
+  for(const r of latest(read('Records'))){
+    if(r.kind!=='exercise'||r.mode!=='steps'||!Number.isInteger(r.value)||r.value<=0||r.value>100000||r.date>today)continue;
+    const period=r.date.slice(0,7);
+    months.add(period);
+    if(month==='all'||period===month)totals.set(r.patientId,(totals.get(r.patientId)||0)+r.value);
+  }
+  const rows=people.filter(p=>p.active&&!p.deletedAt&&leaderboardEnabled(p)&&totals.has(p.id))
+    .map(p=>({patientId:p.id,name:p.name,steps:totals.get(p.id)})).sort((a,b)=>b.steps-a.steps);
+  rows.forEach((r,i)=>{r.rank=i&&rows[i-1].steps===r.steps?rows[i-1].rank:i+1;});
+  const gifts=[];
+  for(const gift of read('StepGifts')){
+    months.add(gift.month);
+    if(gift.month===month)gifts.push(gift);
+  }
+  if(issuer&&!gifts.some(g=>g.patientId===patientId)){
+    const row=rows.find(r=>r.patientId===patientId);
+    need(row&&row.rank<=3&&row.rank===payload.rank&&row.steps===payload.steps,'名次或步數已變更，請重新整理後確認前三名。');
+    const gift={id:Utilities.getUuid(),patientId,month,rank:row.rank,steps:row.steps,actor:issuer.subject,createdAt:new Date().toISOString()};
+    write('StepGifts',gift);
+    SpreadsheetApp.flush();
+    gifts.push(gift);
+  }
+  const names=new Map(people.map(p=>[p.id,p.name]));
+  return {month,current,months:[...months].sort().reverse(),rows,
+    gifts:gifts.map(({patientId,rank,steps,createdAt})=>({patientId,name:names.get(patientId)||'已移除個案',rank,steps,createdAt}))};
+}
 export function dispatch(action, payload, identity) {
+  if(action==='admin.logout'){
+    admin(identity);
+    return locked(()=>{
+      const key=sessionKey(identity.email);
+      props().setProperty(key,JSON.stringify(sessions(key).filter(s=>s.id!==identity.sessionId)));
+      return {signedOut:true};
+    });
+  }
   checkRate(identity.subject);
   const today = dayKey();
   if(identity.role==='pharmacist'){
@@ -171,6 +232,10 @@ export function dispatch(action, payload, identity) {
     if(['health.collect','health.read'].includes(action))return health(action,payload,identity,today);
     if(action==='bootstrap')return {role:'pharmacist',today,patients:assigned.map(p=>({id:p.id,name:p.name}))};
     need(['medication.read','medication.publish'].includes(action),'沒有此操作權限。');
+  }
+  if(action==='admin.stepReport'||action==='admin.issueStepGift'){
+    admin(identity);
+    return action==='admin.issueStepGift'?locked(()=>stepReport(payload,dayKey(),identity)):stepReport(payload,today);
   }
   if(action==='admin.accounts') {
     admin(identity);
@@ -194,6 +259,7 @@ export function dispatch(action, payload, identity) {
       need(emails.length<=30,'管理員最多 30 位。');
       const next={emails,version:Utilities.getUuid(),requestId,fingerprint};
       audit(identity.subject,'admin.account.'+payload.operation,email);
+      if(payload.operation==='remove')props().setProperty(sessionKey(email),'[]');
       props().setProperty('ADMIN_ACCOUNTS',JSON.stringify(next));
       return {emails:next.emails,version:next.version};
     });
@@ -215,13 +281,30 @@ export function dispatch(action, payload, identity) {
     });
   }
   if (action === 'bootstrap') {
-    if (identity.role === 'admin') return {role:'admin', email:identity.email, today};
+    if (identity.role === 'admin') return {role:'admin', email:identity.email, today,
+      ...(payload.sessionNonce?{adminSession:openAdminSession(identity,payload.sessionNonce)}:{})};
     const p = read('Patients').find(x=>x.subject===identity.subject);
     if (!p) return {role:'patient', bound:false, today};
     need(p.active && !p.deletedAt, '帳號已停用，請聯絡照護團隊。');
     const plans=medication.histories(p.id);
     const records=latest(read('Records',p.id)).map(r=>medication.decorate(r,plans));
     return {role:'patient',bound:true,today,profile:publicPerson(p),records,care:care.inbox(p,records)};
+  }
+  if(action==='admin.renewInvite'){
+    admin(identity);
+    return locked(()=>{
+      const p=read('Patients').find(p=>p.id===payload.patientId);
+      need(p&&p.active&&!p.deletedAt&&!p.subject&&!p.inviteUsedAt,'僅可為尚未綁定的有效個案補發邀請碼。');
+      need((p.inviteVersion||null)===payload.previousVersion,'邀請碼已更新，請重新整理名冊。');
+      const code=Utilities.getUuid().replace(/-/g,'').slice(0,16).toUpperCase();
+      p.inviteHash=hash(code);
+      p.inviteExpiresAt=Date.now()+3*86400000;
+      p.inviteVersion=Utilities.getUuid();
+      write('Patients',p,p._row);
+      SpreadsheetApp.flush();
+      audit(identity.subject,'patient.renewInvite',p.id,{version:p.inviteVersion});
+      return {patient:adminPerson(p),code,expiresAt:new Date(p.inviteExpiresAt).toISOString()};
+    });
   }
   if (action === 'admin.createPatient') {
     admin(identity);
@@ -395,7 +478,7 @@ function requestAllowed(action, payload, identity) {
   const invited = people.find(p=>p.inviteHash===hash(code));
   return !!(invited && invited.active && !invited.deletedAt && invited.isTest === true && !invited.subject && !invited.inviteUsedAt && invited.inviteExpiresAt>Date.now());
 }
-export function get() { return json({ok:true,service:'health-voyage',version:17,recordNewSince:CARE_RECORD_NEW_SINCE,capabilities:['adminRedemptionAnyTotal','adminDirectRedemption','rewardStatus','multiExercisePhotos','exerciseRewardsV2','recordNewBaseline','careAdvice','adminRecordCounts','adminShellTotals','monthlyAppointmentRewards','healthRewards','activityGoals','adminTrash','medicationPlans','leaderboardAvatars','adminLeaderboard','fastBootstrap','dailyCheckin'],acceptingPatients:props().getProperty('ACCEPT_PATIENTS')==='true',acceptingTestPatients:props().getProperty('ACCEPT_TEST_PATIENTS')==='true'}); }
+export function get() { return json({ok:true,service:'health-voyage',version:18,recordNewSince:CARE_RECORD_NEW_SINCE,capabilities:['adminSession8h','renewInvite','adminStepGifts','adminRedemptionAnyTotal','adminDirectRedemption','rewardStatus','multiExercisePhotos','exerciseRewardsV2','recordNewBaseline','careAdvice','adminRecordCounts','adminShellTotals','monthlyAppointmentRewards','healthRewards','activityGoals','adminTrash','medicationPlans','leaderboardAvatars','adminLeaderboard','fastBootstrap','dailyCheckin'],acceptingPatients:props().getProperty('ACCEPT_PATIENTS')==='true',acceptingTestPatients:props().getProperty('ACCEPT_TEST_PATIENTS')==='true'}); }
 export function post(e) {
   try {
     need(e?.postData?.contents && e.postData.contents.length<=10500000,'上傳資料太大或格式不正確。');

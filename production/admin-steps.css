@@ -1,0 +1,13 @@
+.admin-steps .steps-controls,.admin-steps li,.admin-steps li label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.admin-steps select{flex:1;min-width:0;min-height:46px;border:1px solid #86b4bf;border-radius:10px;background:white;color:#154363;padding:8px;font:inherit}
+.admin-steps ol{list-style:none;margin:0;padding:0;max-height:60vh;overflow:auto}
+.admin-steps li{border-top:1px solid #d2e6ec;padding:12px 4px;font-size:17px}
+.admin-steps li span{flex:1;min-width:6em;overflow-wrap:anywhere}
+.admin-steps li small{display:block;color:#466577}
+.admin-steps li strong{min-width:5em}
+.admin-steps .steps-top,.admin-steps li b{color:#075e71}
+.admin-steps li label{min-width:8em;min-height:44px;cursor:pointer;color:#065e50;font-weight:700}
+.admin-steps input[type=checkbox]{width:24px;height:24px;accent-color:#08776a}
+.admin-steps .steps-receipts{background:#e7f8f3;color:#104c49;padding:14px;border-radius:12px;overflow-wrap:anywhere;margin-bottom:16px}
+.admin-steps .steps-receipts p{margin:8px 0 0}
+@media(max-width:620px){.admin-steps li{gap:8px}.admin-steps li label{width:100%;justify-content:flex-end}.admin-steps li strong{min-width:auto}}
